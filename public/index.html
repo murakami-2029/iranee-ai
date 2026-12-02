@@ -678,15 +678,12 @@
       keepAlive() {
         const ctx = this.ctx;
         if (!ctx || this.keeper || !this.master) return;
-        const length = Math.max(1, Math.floor(ctx.sampleRate * 0.25));
-        const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * 0.0008;
+        const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.loop = true;
         const gain = ctx.createGain();
-        gain.gain.value = 1;
+        gain.gain.value = 0;
         source.connect(gain);
         gain.connect(this.master);
         try {
