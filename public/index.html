@@ -658,13 +658,57 @@
 
     const sfx = {
       ctx: null,
+      master: null,
+      keeper: null,
       muted: false,
 
       unlock() {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
         if (!this.ctx) this.ctx = new AudioCtx();
-        if (this.ctx.state === "suspended") this.ctx.resume();
+        if (!this.master) {
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 1;
+          this.master.connect(this.ctx.destination);
+        }
+        if (this.ctx.state !== "running") this.ctx.resume();
+        this.keepAlive();
+      },
+
+      keepAlive() {
+        const ctx = this.ctx;
+        if (!ctx || this.keeper || !this.master) return;
+        const length = Math.max(1, Math.floor(ctx.sampleRate * 0.25));
+        const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * 0.0008;
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        source.connect(gain);
+        gain.connect(this.master);
+        try {
+          source.start();
+          this.keeper = source;
+        } catch (err) {
+          /* すでに起動済みなら維持用の音は足さない */
+        }
+      },
+
+      playBuffer(buffer) {
+        const ctx = this.ctx;
+        if (!ctx || !this.master || !buffer) return;
+        if (ctx.state !== "running") ctx.resume();
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(this.master);
+        try {
+          source.start();
+        } catch (err) {
+          /* 再生できない状態でも質問処理は続ける */
+        }
       },
 
       playType() {
@@ -679,63 +723,67 @@
         const data = buffer.getChannelData(0);
         for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
 
+        if (ctx.state !== "running") ctx.resume();
         const source = ctx.createBufferSource();
-        source.buffer = buffer;
         const filter = ctx.createBiquadFilter();
         filter.type = "bandpass";
         filter.frequency.value = 1400 + Math.random() * 1200;
         filter.Q.value = 0.7 + Math.random() * 0.8;
         const gain = ctx.createGain();
         const now = ctx.currentTime;
-        gain.gain.setValueAtTime(0.035 + Math.random() * 0.03, now);
+        const peak = 0.035 + Math.random() * 0.03;
+        gain.gain.setValueAtTime(peak, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+        source.buffer = buffer;
         source.connect(filter);
         filter.connect(gain);
-        gain.connect(ctx.destination);
-        source.start(now);
-        source.stop(now + duration);
+        gain.connect(this.master);
+        try {
+          source.start(now);
+          source.stop(now + duration + 0.02);
+        } catch (err) {
+          /* 入力音が鳴らないときも文字入力はそのまま */
+        }
+      },
+
+      sweep(from, to, duration, shape, volume) {
+        if (this.muted) return;
+        this.unlock();
+        const ctx = this.ctx;
+        if (!ctx) return;
+
+        const length = Math.max(1, Math.floor(ctx.sampleRate * duration));
+        const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        const twoPi = Math.PI * 2;
+        let phase = shape === "triangle" ? Math.PI / 2 : 0;
+        for (let i = 0; i < length; i += 1) {
+          const t = length === 1 ? 1 : i / (length - 1);
+          const freq = from * Math.pow(to / from, t);
+          const amp = volume * Math.pow(0.001 / volume, t);
+          const sample = shape === "triangle"
+            ? 4 * Math.abs((phase / twoPi) % 1 - 0.5) - 1
+            : Math.sin(phase);
+          data[i] = sample * amp;
+          phase += twoPi * freq / ctx.sampleRate;
+        }
+        this.playBuffer(buffer);
       },
 
       playSend() {
-        if (this.muted) return;
-        this.unlock();
-        const ctx = this.ctx;
-        if (!ctx) return;
-
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const now = ctx.currentTime;
-        const duration = 0.25;
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(300, now);
-        osc.frequency.exponentialRampToValueAtTime(1200, now + duration);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + duration);
+        try {
+          this.sweep(300, 1200, 0.25, "sine", 0.2);
+        } catch (err) {
+          /* 効果音の失敗で送信処理は止めない */
+        }
       },
 
       playReceive() {
-        if (this.muted) return;
-        this.unlock();
-        const ctx = this.ctx;
-        if (!ctx) return;
-
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const now = ctx.currentTime;
-        const duration = 0.35;
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(440, now);
-        osc.frequency.exponentialRampToValueAtTime(90, now + duration);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + duration);
+        try {
+          this.sweep(440, 90, 0.35, "triangle", 0.22);
+        } catch (err) {
+          /* 効果音の失敗で回答表示は止めない */
+        }
       },
     };
 
@@ -748,6 +796,13 @@
       button.setAttribute("aria-pressed", String(sfx.muted));
       button.setAttribute("aria-label", sfx.muted ? "効果音を付ける" : "効果音を消す");
       button.textContent = sfx.muted ? "×" : "♪";
+    });
+
+    button.addEventListener("click", () => {
+      if (sending) return;
+      if (remaining() <= 0) return;
+      if (!input.value.trim()) return;
+      sfx.playSend();
     });
 
     form.addEventListener("submit", async (event) => {
@@ -772,7 +827,6 @@
       showError("");
       sending = true;
       button.disabled = true;
-      sfx.playSend();
       render(true);
 
       try {
