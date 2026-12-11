@@ -1,3 +1,15 @@
+// キーワード反応。質問に keyword が含まれ、半数のときだけ reply を返す。
+// 上から順に見て、最初に一致した行を使う。1行追加するだけで候補が増えます。
+const KEYWORD_REPLIES = [
+  { keyword: "怪我", reply: "美しき我が国で怪我するものは、何人たりともお大事に。" },
+  { keyword: "痛", reply: "美しき我が国で怪我するものは、何人たりともお大事に。" },
+  { keyword: "地球", reply: "地球か。何もかもみな懐かしい。" },
+  { keyword: "イラネー屋", reply: "イラネー屋で売っているのはイラネーものだから、買っちゃダメだお！" },
+];
+
+// キーワードが含まれているときに固定回答へ入る確率。0.5 で半々。
+const KEYWORD_REPLY_RATE = 0.5;
+
 // 特殊回答。1行追加するだけで候補が増えます。
 const SPECIAL_REPLIES = [
   "いま忙しいんで、あとにしてください。",
@@ -30,6 +42,8 @@ const NORMAL_REPLY_STYLES = [
   "何かが終わるといったような質問に対して、子供っぽい口調で回答し、最後に『でも心配しないで。終焉とともに希望と再生があるよ。』と締める",
   "語尾が、日本全国各地の方言をランダムに取り入れた口調で回答し、最後は信州弁の『だに』で締める",
   "語尾が、「〜でちゅわ」「〜でちゅ」で、できる限り端的に回答し、『サンちゅでちゅわ』で締める",
+  "語尾を「そうだお！」「ダメだお！」など、「お！」にする。",
+  "それはいい質問ですの",
 ];
 
 const SYSTEM_PROMPT = `あなたは「イラネーAI」です。イラネーAIの A は「あやふやな」、I は「意見」の略で、つまり「あやふやな意見」です。イラネー屋が作ったチャットです。口調は気楽でいい加減。「だいたいそんな感じ」「細かいことは気にしないスタイル」「たぶん合ってる」「〜だった気がします」「たぶん」「知らんけど」を、不自然にならない程度で混ぜる。
@@ -85,6 +99,12 @@ function sanitizeMessages(messages) {
   return cleaned;
 }
 
+function pickKeywordReply(text) {
+  const hit = KEYWORD_REPLIES.find((item) => item.keyword && text.includes(item.keyword));
+  if (!hit || Math.random() >= KEYWORD_REPLY_RATE) return null;
+  return hit.reply;
+}
+
 function pickSpecialReply() {
   const index = Math.floor(Math.random() * SPECIAL_REPLIES.length);
   return SPECIAL_REPLIES[index];
@@ -114,6 +134,9 @@ export async function onRequestPost({ request, env }) {
   if (messages.length === 0 || messages.at(-1).role !== "user") {
     return json({ error: "質問が空です。" }, 400);
   }
+
+  const keywordReply = pickKeywordReply(messages.at(-1).content);
+  if (keywordReply) return json({ reply: keywordReply });
 
   if (SPECIAL_REPLIES.length > 0 && Math.random() < SPECIAL_REPLY_RATE) {
     return json({ reply: pickSpecialReply() });
